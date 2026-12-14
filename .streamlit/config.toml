@@ -1,0 +1,22 @@
+# Tema aplikasi Checklist Conveyor
+# base = "light" mengunci tampilan terang, walaupun HP memakai mode gelap.
+[theme]
+base = "light"
+primaryColor = "#C62828"
+backgroundColor = "#F4F5F7"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1F2937"
+linkColor = "#C62828"
+borderColor = "#E2E5EA"
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "0.7rem"
+buttonRadius = "0.6rem"
+
+[theme.sidebar]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F5F7"
+textColor = "#1F2937"
+
+[client]
+toolbarMode = "minimal"
