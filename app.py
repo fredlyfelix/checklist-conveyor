@@ -31,6 +31,12 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 from PIL import Image, ImageOps
 
+try:  # agar foto HEIC/HEIF (iPhone) bisa dibaca
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except ImportError:
+    pass
+
 BASE = Path(__file__).parent
 TEMPLATE = BASE / "template_checklist_conveyor.xlsx"
 
@@ -38,7 +44,6 @@ TEMPLATE = BASE / "template_checklist_conveyor.xlsx"
 FOTO_WAJIB = "semua"     # "semua" = setiap item wajib foto | "NG" = hanya item NG | "tidak"
 FOTO_MAKS_PX = 1024      # foto diperkecil (sisi terpanjang) agar hemat kapasitas Drive
 FOTO_KUALITAS = 70       # kualitas JPEG (1-100)
-FOTO_TIPE = ["jpg", "jpeg", "png", "webp"]
 HAPUS_FOTO_OK_HARI = 30  # hanya info di layar; pengaturan sebenarnya ada di Code.gs
 
 NAMA_BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
@@ -168,8 +173,34 @@ def refresh_data():
         f.clear()
 
 
+def _buka(upload):
+    if hasattr(upload, "seek"):
+        upload.seek(0)
+    return ImageOps.exif_transpose(Image.open(upload)).convert("RGB")
+
+
+def foto_valid(upload):
+    try:
+        _buka(upload)
+        return True
+    except Exception:
+        return False
+
+
+@st.cache_data(max_entries=400, show_spinner=False)
+def _thumb_bytes(data: bytes):
+    try:
+        img = _buka(BytesIO(data))
+        img.thumbnail((240, 240))
+        buf = BytesIO()
+        img.save(buf, "JPEG", quality=70)
+        return buf.getvalue()
+    except Exception:
+        return None
+
+
 def kompres_foto(upload):
-    img = ImageOps.exif_transpose(Image.open(upload)).convert("RGB")
+    img = _buka(upload)
     img.thumbnail((FOTO_MAKS_PX, FOTO_MAKS_PX))
     buf = BytesIO()
     img.save(buf, "JPEG", quality=FOTO_KUALITAS, optimize=True)
@@ -556,7 +587,12 @@ def halaman_isi():
 
     n_isi = sum(st.session_state.get(k) is not None for k in keys)
     n_ng = sum(st.session_state.get(k) == "NG" for k in keys)
-    n_foto = sum(bool(st.session_state.get(k)) for k in fkeys)
+    cams = st.session_state.setdefault(f"{periode}_kamera_{nonce}", {})   # foto dari tombol kamera
+
+    def ada_foto(i):
+        return bool(st.session_state.get(fkeys[i])) or bool(cams.get(i))
+
+    n_foto = sum(ada_foto(i) for i in range(len(items)))
     p1, p2, p3 = st.columns([4, 1.2, 1])
     teks = f"**{n_isi} / {len(items)}** item terisi · 📷 {n_foto} item berfoto"
     if n_ng:
@@ -571,17 +607,19 @@ def halaman_isi():
         for k in [k for k in st.session_state if k.startswith(f"{periode}_")]:
             del st.session_state[k]
         st.session_state["nonce"] = nonce + 1
+        st.session_state.pop("kamera_buka", None)
         st.rerun()
     if FOTO_WAJIB != "tidak":
         st.caption("📷 Foto bukti wajib untuk " + ("**setiap item**" if FOTO_WAJIB == "semua" else "**item NG**")
                    + f". Foto item OK otomatis dihapus setelah {HAPUS_FOTO_OK_HARI} hari; foto NG disimpan "
-                   "sampai perbaikan ditandai selesai. Di HP, tombol *Upload* bisa langsung membuka kamera.")
+                   "sampai perbaikan ditandai selesai. Di HP, pakai tombol **📷 Ambil foto** untuk memotret langsung, "
+                   "atau **Upload** untuk memilih dari galeri.")
 
     jawaban = []
     for kat in dict.fromkeys(it["kategori"] for it in items):
         grup = [(j, it) for j, it in enumerate(items) if it["kategori"] == kat]
         lengkap = sum(st.session_state.get(keys[j]) is not None and
-                      (bool(st.session_state.get(fkeys[j])) or not perlu_foto(st.session_state.get(keys[j])))
+                      (ada_foto(j) or not perlu_foto(st.session_state.get(keys[j])))
                       for j, _ in grup)
         ng_kat = sum(st.session_state.get(keys[j]) == "NG" for j, _ in grup)
         tanda = "🔴" if ng_kat else ("🟢" if lengkap == len(grup) else "⚪")
@@ -595,14 +633,38 @@ def halaman_isi():
                 if s == "NG":
                     k = st.text_input("Keterangan NG *", key=f"{periode}_k_{j}_{nonce}",
                                       placeholder="Jelaskan kondisi yang ditemukan")
+                st.caption("📷 Foto bukti" + (" (wajib)" if perlu_foto(s) else " (opsional)"))
                 f1, f2 = st.columns([2, 3])
-                foto = f1.file_uploader("📷 Foto bukti" + (" *" if perlu_foto(s) else " (opsional)"),
-                                        type=FOTO_TIPE, accept_multiple_files=True, key=fkeys[j])
-                if foto:
-                    f2.image(foto, width=110)
+                kode_kam = (periode, j, nonce)
+                if st.session_state.get("kamera_buka") == kode_kam:
+                    with f1:
+                        shot = st.camera_input("Arahkan kamera, lalu tekan tombol potret",
+                                               key=f"{periode}_shot_{j}_{nonce}_{len(cams.get(j, []))}",
+                                               resolution="1080p")
+                        if shot is not None:
+                            cams.setdefault(j, []).append(shot.getvalue())
+                            st.session_state.pop("kamera_buka", None)
+                            st.rerun()
+                        if st.button("Tutup kamera", key=f"{periode}_tutup_{j}_{nonce}", width="stretch"):
+                            st.session_state.pop("kamera_buka", None)
+                            st.rerun()
+                else:
+                    if f1.button("📷 Ambil foto", key=f"{periode}_kambtn_{j}_{nonce}", width="stretch"):
+                        st.session_state["kamera_buka"] = kode_kam
+                        st.rerun()
+                foto = f1.file_uploader("Upload dari galeri", accept_multiple_files=True, key=fkeys[j],
+                                        label_visibility="collapsed")
+                semua = list(foto or []) + [BytesIO(b) for b in cams.get(j, [])]
+                thumbs = [t for t in (_thumb_bytes(f.getvalue()) for f in semua) if t]
+                if thumbs:
+                    f2.image(thumbs, width=110)
+                    if cams.get(j) and f2.button(f"🗑️ Hapus {len(cams[j])} foto kamera",
+                                                 key=f"{periode}_hapuskam_{j}_{nonce}"):
+                        cams[j] = []
+                        st.rerun()
                 st.markdown('<hr style="margin:.4rem 0 .6rem;border:none;border-top:1px dashed #ddd">',
                             unsafe_allow_html=True)
-                jawaban.append({**it, "status": s, "keterangan": (k or "").strip(), "foto": foto or []})
+                jawaban.append({**it, "status": s, "keterangan": (k or "").strip(), "foto": semua})
 
     catatan = st.text_area("Catatan / Remarks", key=f"{periode}_catatan_{nonce}")
     if not st.button("💾 Simpan Checklist", type="primary", width="stretch"):
@@ -619,6 +681,10 @@ def halaman_isi():
                   if j["status"] is not None and perlu_foto(j["status"]) and not j["foto"]]
     if tanpa_foto:
         err.append(f"{len(tanpa_foto)} item belum ada foto bukti:\n- " + "\n- ".join(tanpa_foto))
+    rusak = [f"{j['tindakan']} ({getattr(f, 'name', 'foto kamera')})" for j in jawaban for f in j["foto"]
+             if not foto_valid(f)]
+    if rusak:
+        err.append("File ini bukan foto yang bisa dibaca, hapus lalu upload ulang:\n- " + "\n- ".join(rusak))
     if err:
         for e in err:
             st.error(e)
@@ -644,6 +710,7 @@ def halaman_isi():
     for k in [k for k in st.session_state if k.startswith(f"{periode}_")]:
         del st.session_state[k]
     st.session_state["nonce"] = nonce + 1
+    st.session_state.pop("kamera_buka", None)
     st.rerun()
 
 
