@@ -199,6 +199,79 @@ def _thumb_bytes(data: bytes):
         return None
 
 
+# ------------------------------------------------------------------ kamera belakang
+KAMERA_CSS = """
+.kam {display:flex; flex-direction:column; gap:.5rem; font-family:inherit;}
+.kam video {width:100%; max-height:60vh; background:#000; border-radius:10px; object-fit:cover;}
+.kam .baris {display:flex; gap:.5rem;}
+.kam button {flex:1; padding:.75rem .5rem; border-radius:10px; border:1px solid #D9DCE1; background:#fff; color:#1F2937; font-size:1rem; font-weight:600; cursor:pointer; font-family:inherit;}
+.kam button.utama {background:#C62828; color:#fff; border-color:#C62828; font-weight:600;}
+.kam .info {font-size:.85rem; color:#666;}
+"""
+
+KAMERA_JS = """
+export default function(component) {
+    const { parentElement, setTriggerValue } = component;
+    const box = document.createElement('div');
+    box.className = 'kam';
+    box.innerHTML = `
+        <video playsinline autoplay muted></video>
+        <div class="info">Membuka kamera belakang...</div>
+        <div class="baris">
+            <button class="utama potret" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px;margin-right:6px"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>Potret</button>
+            <button class="ganti" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px;margin-right:6px"><path d="M12 4V1L8 5l4 4V6a6 6 0 0 1 6 6h2a8 8 0 0 0-8-8zm-6 8H4a8 8 0 0 0 8 8v3l4-4-4-4v3a6 6 0 0 1-6-6z"/></svg>Ganti kamera</button>
+        </div>`;
+    parentElement.appendChild(box);
+    const video = box.querySelector('video');
+    const info = box.querySelector('.info');
+    let arah = 'environment';
+    let stream = null;
+
+    async function mulai() {
+        if (stream) stream.getTracks().forEach(t => t.stop());
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: { facingMode: { ideal: arah }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+            });
+            video.srcObject = stream;
+            info.textContent = arah === 'environment' ? 'Kamera belakang aktif' : 'Kamera depan aktif';
+        } catch (e) {
+            info.textContent = 'Kamera tidak bisa dibuka: ' + e.message +
+                '. Izinkan akses kamera di browser, atau pakai tombol Upload.';
+        }
+    }
+
+    box.querySelector('.ganti').onclick = () => {
+        arah = arah === 'environment' ? 'user' : 'environment';
+        mulai();
+    };
+    box.querySelector('.potret').onclick = () => {
+        if (!video.videoWidth) return;
+        const c = document.createElement('canvas');
+        c.width = video.videoWidth;
+        c.height = video.videoHeight;
+        c.getContext('2d').drawImage(video, 0, 0);
+        info.textContent = 'Menyimpan foto...';
+        setTriggerValue('foto', c.toDataURL('image/jpeg', 0.85));
+    };
+    mulai();
+    return () => { if (stream) stream.getTracks().forEach(t => t.stop()); };
+}
+"""
+
+_kamera = st.components.v2.component("checklist_kamera_belakang", css=KAMERA_CSS, js=KAMERA_JS)
+
+
+def kamera_belakang(key):
+    """Kamera di dalam halaman, default kamera belakang. Return bytes JPEG atau None."""
+    hasil = _kamera(key=key, on_foto_change=lambda: None)
+    data = getattr(hasil, "foto", None)
+    if data and "," in data:
+        return base64.b64decode(data.split(",", 1)[1])
+    return None
+
+
 def kompres_foto(upload):
     img = _buka(upload)
     img.thumbnail((FOTO_MAKS_PX, FOTO_MAKS_PX))
@@ -372,20 +445,37 @@ def export_excel(depot, tahun, bulan, df):
 # ================================================================== tampilan
 CSS = """
 <style>
-.block-container {padding-top: 3.2rem; max-width: 1250px;}
-.banner {background: linear-gradient(120deg,#B71C1C 0%,#E53935 60%,#FF7043 100%);
-         color:white; padding:1.1rem 1.5rem; border-radius:14px; margin-bottom:1.2rem;
-         box-shadow:0 4px 14px rgba(183,28,28,.25);}
-.banner h2 {color:white; margin:0; font-size:1.6rem;}
-.banner p {margin:.2rem 0 0; opacity:.9; font-size:.95rem;}
-.kartu {border-radius:12px; padding:.9rem 1rem; color:white; height:100%; margin-bottom:.5rem;}
-.kartu .judul {font-size:.85rem; opacity:.92;}
+.block-container {padding-top: 2.6rem; max-width: 1200px;}
+/* header merah */
+.banner {background: linear-gradient(120deg,#B71C1C 0%,#D32F2F 55%,#F4511E 100%);
+         color:white; padding:1rem 1.3rem; border-radius:16px; margin-bottom:1rem;
+         box-shadow:0 6px 18px rgba(183,28,28,.18);}
+.banner h2 {color:white; margin:0; font-size:1.45rem; font-weight:700; letter-spacing:.2px;}
+.banner p {margin:.15rem 0 0; opacity:.92; font-size:.92rem;}
+/* kartu angka */
+.kartu {border-radius:14px; padding:.9rem 1rem; color:white; height:100%; margin-bottom:.6rem;
+        box-shadow:0 3px 10px rgba(0,0,0,.08);}
+.kartu .judul {font-size:.82rem; opacity:.92;}
 .kartu .nilai {font-size:1.6rem; font-weight:700; margin-top:.1rem;}
-.kartu .sub {font-size:.8rem; opacity:.92;}
-.hijau {background:#2E7D32;} .merah {background:#C62828;} .abu {background:#546E7A;}
-.biru {background:#1565C0;} .oranye {background:#EF6C00;}
-.item-teks {font-size:.95rem; padding-top:.35rem;}
-section[data-testid="stSidebar"] {background:#FAFAFA;}
+.kartu .sub {font-size:.78rem; opacity:.92;}
+.hijau {background:#2E7D32;} .merah {background:#C62828;} .abu {background:#607D8B;}
+.biru {background:#1E63B5;} .oranye {background:#E8710A;}
+/* blok kategori & kotak bergaris tampil sebagai kartu putih */
+div[data-testid="stExpander"] details, div[data-testid="stVerticalBlockBorderWrapper"] {
+    background:#FFFFFF; border-radius:14px !important; box-shadow:0 2px 8px rgba(17,24,39,.05);}
+div[data-testid="stExpander"] summary {font-size:1rem; padding-top:.8rem; padding-bottom:.8rem;}
+.item-teks {font-size:.98rem; font-weight:600; color:#1F2937; padding-top:.3rem; line-height:1.35;}
+/* tombol lebih nyaman disentuh di HP */
+div[data-testid="stButton"] button, div[data-testid="stDownloadButton"] button,
+div[data-testid="stPopover"] button {min-height:2.75rem; font-weight:600;}
+div[data-testid="stButtonGroup"] button {min-height:2.6rem; min-width:4.6rem; font-weight:600;}
+div[data-testid="stFileUploaderDropzone"] {background:#FAFBFC; padding:.6rem .8rem;}
+@media (max-width: 640px) {
+  .block-container {padding-left:.8rem; padding-right:.8rem; padding-top:3.4rem;}
+  .banner {padding:.85rem 1rem; border-radius:14px;}
+  .banner h2 {font-size:1.25rem;}
+  .banner p {font-size:.85rem;}
+}
 </style>
 """
 
@@ -419,7 +509,8 @@ def halaman_login():
             st.button("Keluar / ganti akun", on_click=keluar, width="stretch")
         else:
             st.markdown("Masuk memakai **akun Google** (Gmail pribadi) yang sudah didaftarkan oleh admin.")
-            st.button("🔐 Masuk dengan Google", on_click=st.login, type="primary", width="stretch")
+            st.button("Masuk dengan Google", on_click=st.login, type="primary", width="stretch",
+                      icon=":material/login:")
             st.caption("Hanya email yang terdaftar di daftar pengguna yang bisa membuka aplikasi ini.")
 
 
@@ -454,7 +545,7 @@ def halaman_dashboard():
 
     if ng_open:
         st.page_link(st.session_state["_halaman_ng"], label=f"Lihat & tandai {len(ng_open)} NG yang belum diperbaiki",
-                     icon="🔧")
+                     icon=":material/build:")
 
     st.markdown("&nbsp;")
     g1, g2 = st.columns(2)
@@ -543,10 +634,50 @@ def halaman_dashboard():
 
 
 # ================================================================== halaman: isi checklist
+def status_periode(depot, tgl, minggu=None):
+    """Checklist yang sudah tersimpan untuk tanggal ini, per periode (None = belum diisi)."""
+    rows = api_data(tgl.year, tgl.month, depot) if depot else []
+    minggu = minggu or min((tgl.day - 1) // 7 + 1, 4)
+    out = {}
+    for p in PERIODE:
+        _, bl, sl = kunci_slot(p, tgl, minggu)
+        out[p] = next((r for r in rows if r["periode"] == p and int(r["slot"]) == sl
+                       and (p in ("6bulan", "tahunan") or int(r["bulan"]) == bl)), None)
+    return out
+
+
+def kartu_sudah_diisi(r, judul, info):
+    jam = str(r.get("disimpan") or "")[11:16]
+    ng = [lbl.split(" | ", 1)[1] for lbl, v in r["items"].items() if v == "NG"]
+    warna = "#2E7D32"
+    daftar_ng = "".join(f"<li>{x}</li>" for x in ng)
+    st.markdown(f"""
+    <div style="background:{warna};color:white;border-radius:14px;padding:1.1rem 1.3rem;margin:.6rem 0">
+      <div style="font-size:1.35rem;font-weight:700">✅ Checklist {judul} SUDAH DIISI</div>
+      <div style="opacity:.95;margin-top:.2rem">{info}</div>
+      <div style="margin-top:.6rem;font-size:1rem">👷 {r['teknisi']} · 📅 {str(r['tanggal'])[:10]}
+        {('· 🕑 pukul ' + jam) if jam else ''}</div>
+      <div style="margin-top:.3rem;font-size:1.05rem;font-weight:600">
+        {int(r['n_ok'])} OK · {int(r['n_ng'])} NG</div>
+      {f'<div style="margin-top:.6rem;background:#fff;color:#B71C1C;border-radius:10px;padding:.5rem .8rem">'
+       f'<b>🔴 {len(ng)} item NG:</b><ul style="margin:.2rem 0 0 1.1rem">{daftar_ng}</ul></div>'
+       if ng else ''}
+    </div>""", unsafe_allow_html=True)
+
+
 def halaman_isi():
     banner("📝 Isi Checklist", "Checklist perawatan mesin Conveyor Filling & Sealing")
-    periode = st.segmented_control("Jenis checklist", list(PERIODE), default="harian",
-                                   format_func=lambda p: PERIODE[p][0], key="pilih_periode") or "harian"
+    # status pengisian untuk tanggal & depot yang sedang dipilih (untuk tanda ✅ / ⏳)
+    depot_aktif = user()["depot"] if not is_admin() else st.session_state.get("isi_depot")
+    if is_admin() and not depot_aktif:
+        depot_aktif = (api_depots() or [None])[0]
+    tgl_aktif = st.session_state.get("h_tgl", date.today())
+    status = status_periode(depot_aktif, tgl_aktif, st.session_state.get("h_minggu"))
+    periode = st.segmented_control(
+        "Jenis checklist", list(PERIODE), default="harian", key="pilih_periode",
+        format_func=lambda p: PERIODE[p][0] + (" ✅" if status.get(p) else " ⏳")) or "harian"
+    st.caption("✅ sudah diisi · ⏳ belum diisi (untuk tanggal yang dipilih)")
+    area_status = st.container()   # kartu "sudah diisi" tampil di sini, tepat di bawah pilihan periode
 
     baru_simpan = "pesan" in st.session_state
     if baru_simpan:
@@ -572,10 +703,25 @@ def halaman_isi():
         if periode != "mingguan":
             c4.text_input("Tercatat di kolom", value=info, disabled=True)
 
-    ada = api_cek(periode, depot, tahun, bulan, slot)
-    if ada and not baru_simpan:
-        st.warning(f"Periode ini sudah diisi oleh **{ada['teknisi']}** (tgl {str(ada['tanggal'])[:10]}). "
-                   "Menyimpan lagi akan **menggantikan** data & foto lama.", icon="⚠️")
+    sudah = status_periode(depot, tgl, minggu)[periode]
+    kunci_revisi = f"revisi_{periode}_{depot}_{tahun}_{bulan}_{slot}"
+    if sudah and not st.session_state.get(kunci_revisi):
+        with area_status:
+            kartu_sudah_diisi(sudah, PERIODE[periode][0], info)
+            if int(sudah["n_ng"]):
+                st.page_link(st.session_state["_halaman_ng"], label="Lihat & tindak lanjuti item NG", icon=":material/build:")
+            st.caption("Checklist ini sudah dikirim, tidak perlu diisi lagi. Untuk mengisi tanggal lain, ubah "
+                       "**Tanggal pengisian** di bawah. Jika ada kesalahan, tekan *Isi ulang*.")
+            if st.button("Isi ulang (ganti data lama)", icon=":material/edit:"):
+                st.session_state[kunci_revisi] = True
+                st.rerun()
+        return
+    if sudah:
+        area_status.warning("**Mode isi ulang.** Menyimpan akan **menggantikan** data & foto yang sudah dikirim "
+                   f"oleh {sudah['teknisi']}.", icon="✏️")
+        if area_status.button("Batal isi ulang"):
+            st.session_state.pop(kunci_revisi, None)
+            st.rerun()
 
     items = items_periode(periode)
     nonce = st.session_state.setdefault("nonce", 0)   # diganti setiap simpan/reset agar form benar-benar kosong
@@ -594,25 +740,25 @@ def halaman_isi():
 
     n_foto = sum(ada_foto(i) for i in range(len(items)))
     p1, p2, p3 = st.columns([4, 1.2, 1])
-    teks = f"**{n_isi} / {len(items)}** item terisi · 📷 {n_foto} item berfoto"
+    teks = f"**{n_isi} / {len(items)}** item terisi · {n_foto} item berfoto"
     if n_ng:
         teks += f" · 🔴 {n_ng} NG"
     p1.progress(n_isi / len(items), text=teks)
-    if p2.button("✅ Tandai semua OK", width="stretch"):
+    if p2.button("Tandai semua OK", width="stretch", icon=":material/done_all:"):
         for k in keys:
             if st.session_state.get(k) is None:
                 st.session_state[k] = "OK"
         st.rerun()
-    if p3.button("↺ Reset", width="stretch"):
+    if p3.button("Reset", width="stretch", icon=":material/restart_alt:"):
         for k in [k for k in st.session_state if k.startswith(f"{periode}_")]:
             del st.session_state[k]
         st.session_state["nonce"] = nonce + 1
         st.session_state.pop("kamera_buka", None)
         st.rerun()
     if FOTO_WAJIB != "tidak":
-        st.caption("📷 Foto bukti wajib untuk " + ("**setiap item**" if FOTO_WAJIB == "semua" else "**item NG**")
+        st.caption(":material/photo_camera: Foto bukti wajib untuk " + ("**setiap item**" if FOTO_WAJIB == "semua" else "**item NG**")
                    + f". Foto item OK otomatis dihapus setelah {HAPUS_FOTO_OK_HARI} hari; foto NG disimpan "
-                   "sampai perbaikan ditandai selesai. Di HP, pakai tombol **📷 Ambil foto** untuk memotret langsung, "
+                   "sampai perbaikan ditandai selesai. Pakai tombol **Ambil foto** untuk memotret langsung, "
                    "atau **Upload** untuk memilih dari galeri.")
 
     jawaban = []
@@ -633,23 +779,23 @@ def halaman_isi():
                 if s == "NG":
                     k = st.text_input("Keterangan NG *", key=f"{periode}_k_{j}_{nonce}",
                                       placeholder="Jelaskan kondisi yang ditemukan")
-                st.caption("📷 Foto bukti" + (" (wajib)" if perlu_foto(s) else " (opsional)"))
+                st.caption(":material/photo_camera: Foto bukti" + (" (wajib)" if perlu_foto(s) else " (opsional)"))
                 f1, f2 = st.columns([2, 3])
                 kode_kam = (periode, j, nonce)
                 if st.session_state.get("kamera_buka") == kode_kam:
                     with f1:
-                        shot = st.camera_input("Arahkan kamera, lalu tekan tombol potret",
-                                               key=f"{periode}_shot_{j}_{nonce}_{len(cams.get(j, []))}",
-                                               resolution="1080p")
-                        if shot is not None:
-                            cams.setdefault(j, []).append(shot.getvalue())
+                        shot = kamera_belakang(key=f"{periode}_shot_{j}_{nonce}")
+                        if shot:
+                            cams.setdefault(j, []).append(shot)
                             st.session_state.pop("kamera_buka", None)
                             st.rerun()
-                        if st.button("Tutup kamera", key=f"{periode}_tutup_{j}_{nonce}", width="stretch"):
+                        if st.button("Tutup kamera", key=f"{periode}_tutup_{j}_{nonce}", width="stretch",
+                                     icon=":material/close:"):
                             st.session_state.pop("kamera_buka", None)
                             st.rerun()
                 else:
-                    if f1.button("📷 Ambil foto", key=f"{periode}_kambtn_{j}_{nonce}", width="stretch"):
+                    if f1.button("Ambil foto", key=f"{periode}_kambtn_{j}_{nonce}", width="stretch",
+                                 icon=":material/photo_camera:"):
                         st.session_state["kamera_buka"] = kode_kam
                         st.rerun()
                 foto = f1.file_uploader("Upload dari galeri", accept_multiple_files=True, key=fkeys[j],
@@ -658,8 +804,8 @@ def halaman_isi():
                 thumbs = [t for t in (_thumb_bytes(f.getvalue()) for f in semua) if t]
                 if thumbs:
                     f2.image(thumbs, width=110)
-                    if cams.get(j) and f2.button(f"🗑️ Hapus {len(cams[j])} foto kamera",
-                                                 key=f"{periode}_hapuskam_{j}_{nonce}"):
+                    if cams.get(j) and f2.button(f"Hapus {len(cams[j])} foto kamera",
+                                                 key=f"{periode}_hapuskam_{j}_{nonce}", icon=":material/delete:"):
                         cams[j] = []
                         st.rerun()
                 st.markdown('<hr style="margin:.4rem 0 .6rem;border:none;border-top:1px dashed #ddd">',
@@ -667,7 +813,7 @@ def halaman_isi():
                 jawaban.append({**it, "status": s, "keterangan": (k or "").strip(), "foto": semua})
 
     catatan = st.text_area("Catatan / Remarks", key=f"{periode}_catatan_{nonce}")
-    if not st.button("💾 Simpan Checklist", type="primary", width="stretch"):
+    if not st.button("Simpan Checklist", type="primary", width="stretch", icon=":material/send:"):
         return
 
     err = []
@@ -711,6 +857,7 @@ def halaman_isi():
         del st.session_state[k]
     st.session_state["nonce"] = nonce + 1
     st.session_state.pop("kamera_buka", None)
+    st.session_state.pop(kunci_revisi, None)
     st.rerun()
 
 
@@ -754,7 +901,7 @@ def halaman_ng():
                     b.caption(f"📍 {n['depot']} · 📅 {str(n['tanggal'])[:10]} · 👷 {n['teknisi']}")
                     warna = "red" if umur > 7 else "orange" if umur > 2 else "gray"
                     c.markdown(f":{warna}-badge[⏱️ {umur} hari belum diperbaiki]")
-                    with c.popover("✔ Tandai selesai", type="primary", width="stretch"):
+                    with c.popover("Tandai selesai", type="primary", width="stretch", icon=":material/task_alt:"):
                         cat = st.text_area("Catatan perbaikan *", key=f"cp_{n['id']}",
                                            placeholder="Apa yang sudah diperbaiki / diganti?")
                         st.caption("⚠️ Foto NG akan **dihapus** setelah ditandai selesai.")
@@ -817,7 +964,7 @@ def halaman_rekap():
     kartu(m[1], "Minggu terisi", f"{df[df.periode == 'mingguan'].slot.nunique()} / 4", "", "abu")
     kartu(m[2], "Temuan NG", int((df.status == "NG").sum()), "bulan ini + 6 bulanan/tahunan", "merah")
 
-    st.download_button("⬇️ Download Excel (format form asli)", data=export_excel(depot, tahun, bulan, df),
+    st.download_button("Download Excel (format form asli)", icon=":material/download:", data=export_excel(depot, tahun, bulan, df),
                        file_name=f"Checklist_Conveyor_{depot}_{tahun}-{bulan:02d}.xlsx".replace(" ", "_"),
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary")
 
@@ -895,7 +1042,7 @@ def halaman_riwayat():
     if is_admin():
         st.markdown("##### 🗑️ Hapus checklist ini")
         yakin = st.checkbox("Saya yakin ingin menghapus checklist ini beserta foto & temuan NG-nya")
-        if st.button("🗑️ Hapus", disabled=not yakin):
+        if st.button("Hapus", disabled=not yakin, icon=":material/delete:"):
             try:
                 api("hapus", periode=r["periode"], id=r["id"])
                 refresh_data()
@@ -931,17 +1078,17 @@ def main():
         halaman_login()
         return
 
-    hal_ng = st.Page(halaman_ng, title="Temuan NG", icon="🔧", url_path="temuan-ng")
+    hal_ng = st.Page(halaman_ng, title="Temuan NG", icon=":material/build:", url_path="temuan-ng")
     st.session_state["_halaman_ng"] = hal_ng
     admin = is_admin()
     nav = st.navigation([
-        st.Page(halaman_dashboard, title="Dashboard", icon="🏠", default=admin,
+        st.Page(halaman_dashboard, title="Dashboard", icon=":material/dashboard:", default=admin,
                 **({} if admin else {"url_path": "dashboard"})),
-        st.Page(halaman_isi, title="Isi Checklist", icon="📝", default=not admin,
+        st.Page(halaman_isi, title="Isi Checklist", icon=":material/fact_check:", default=not admin,
                 **({"url_path": "isi"} if admin else {})),
         hal_ng,
-        st.Page(halaman_rekap, title="Rekap & Export", icon="📊", url_path="rekap"),
-        st.Page(halaman_riwayat, title="Riwayat", icon="🗂️", url_path="riwayat"),
+        st.Page(halaman_rekap, title="Rekap & Export", icon=":material/bar_chart:", url_path="rekap"),
+        st.Page(halaman_riwayat, title="Riwayat", icon=":material/history:", url_path="riwayat"),
     ])
     with st.sidebar:
         st.markdown("### 🛠️ Checklist Perawatan")
@@ -950,11 +1097,12 @@ def main():
         st.markdown(f"👤 **{u['nama']}**  \n{'Admin · semua depot' if is_admin() else u['depot']}")
         st.caption(u.get("email", ""))
         b1, b2 = st.columns(2)
-        if b1.button("🔄 Muat ulang", width="stretch", help="Ambil data terbaru dari Google Sheet"):
+        if b1.button("Muat ulang", width="stretch", help="Ambil data terbaru dari Google Sheet",
+                     icon=":material/refresh:"):
             refresh_data()
             api_depots.clear()
             st.rerun()
-        b2.button("Keluar", width="stretch", on_click=keluar)
+        b2.button("Keluar", width="stretch", on_click=keluar, icon=":material/logout:")
     try:
         nav.run()
     except BackendError as e:
