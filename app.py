@@ -326,7 +326,11 @@ def pastikan_user():
     if segar:
         return True
     try:
-        st.session_state["user"] = api("login", email=email)
+        u = api("login", email=email, nama=str(st.user.get("name") or ""))
+        if u.get("role") == "produksi":
+            # PL sering berpindah depot: selalu pilih sendiri (tidak pernah dikunci)
+            u["depot"] = st.session_state.get("depot_produksi") or st.query_params.get("depot", "")
+        st.session_state["user"] = u
         st.session_state["user_dicek"] = datetime.now()
         st.session_state.pop("login_error", None)
         return True
@@ -343,6 +347,93 @@ def keluar():
 
 def is_admin():
     return (user() or {}).get("role") == "admin"
+
+
+def is_produksi():
+    return (user() or {}).get("role") == "produksi"
+
+
+def boleh_tandai_selesai():
+    """Hanya teknisi (depotnya sendiri) dan admin yang boleh menutup NG."""
+    return (user() or {}).get("role") in ("teknisi", "admin")
+
+
+def periode_boleh():
+    """Produksi leader: harian. Teknisi: mingguan, 6 bulanan, tahunan. Admin: semua."""
+    role = (user() or {}).get("role")
+    if role == "produksi":
+        return ["harian"]
+    if role == "teknisi":
+        return ["mingguan", "6bulan", "tahunan"]
+    return list(PERIODE)
+
+
+INGAT_JS = """
+export default function(component) {
+    const { data, setStateValue } = component;
+    const K = 'checklist_conveyor_depot_terakhir';
+    try { if (data && data.simpan) localStorage.setItem(K, data.simpan); } catch (e) {}
+    let v = '';
+    try { v = localStorage.getItem(K) || ''; } catch (e) {}
+    setStateValue('terakhir', v);
+}
+"""
+_ingat = st.components.v2.component("checklist_ingat_depot", js=INGAT_JS)
+
+
+def depot_terakhir_di_hp():
+    """Depot terakhir yang dipakai di HP ini (disimpan di browser)."""
+    hasil = _ingat(key="ingat_depot_baca", data={}, on_terakhir_change=lambda: None)
+    return getattr(hasil, "terakhir", None) or ""
+
+
+def simpan_depot_di_hp(depot):
+    _ingat(key=f"ingat_depot_tulis_{depot}", data={"simpan": depot}, on_terakhir_change=lambda: None)
+
+
+@st.dialog("Konfirmasi depot", icon=":material/location_on:")
+def dialog_konfirmasi_depot(pilih, terakhir):
+    if terakhir and terakhir != pilih:
+        st.warning(f"Biasanya Anda mengisi di **{terakhir}**.  \nYakin hari ini di **{pilih}**?",
+                   icon=":material/warning:")
+    st.markdown(f"Anda bertugas di depot ini hari ini?")
+    st.markdown(f'<div style="font-size:1.6rem;font-weight:700;color:#B71C1C;text-align:center;'
+                f'padding:.6rem;border:2px solid #C62828;border-radius:12px;margin:.4rem 0 1rem">'
+                f'{pilih}</div>', unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+    if c1.button("Ya, benar", type="primary", width="stretch", icon=":material/check:"):
+        st.session_state["depot_produksi"] = pilih
+        st.session_state["user"]["depot"] = pilih
+        st.query_params["depot"] = pilih   # tetap ingat walau halaman di-refresh
+        st.rerun()
+    if c2.button("Pilih ulang", width="stretch", icon=":material/undo:"):
+        st.rerun()
+
+
+def halaman_pilih_depot():
+    _, tengah, _ = st.columns([1, 1.6, 1])
+    with tengah:
+        banner("📍 Pilih depot", f"Halo {user()['nama']}, di depot mana Anda bertugas hari ini?")
+        depots = api_depots()
+        if not depots:
+            st.error("Daftar depot belum diisi admin (sheet Depot).")
+            return
+        terakhir = depot_terakhir_di_hp()
+        idx = depots.index(terakhir) if terakhir in depots else None
+        pilih = st.selectbox("Depot", depots, index=idx, placeholder="Ketik atau pilih nama depot")
+        if terakhir in depots:
+            st.caption(f"Terakhir dipakai di HP ini: **{terakhir}**")
+        if st.button("Lanjut", type="primary", width="stretch", icon=":material/arrow_forward:",
+                     disabled=pilih is None):
+            dialog_konfirmasi_depot(pilih, terakhir if terakhir in depots else "")
+        st.caption("Depot bisa diganti lewat tombol *Ganti depot* di menu samping.")
+
+
+def ganti_depot():
+    st.session_state.pop("depot_produksi", None)
+    st.query_params.pop("depot", None)
+    if st.session_state.get("user"):
+        st.session_state["user"]["depot"] = ""
 
 
 def pilih_depot(container, key, boleh_semua=True):
@@ -665,6 +756,20 @@ def kartu_sudah_diisi(r, judul, info):
     </div>""", unsafe_allow_html=True)
 
 
+@st.dialog("Kirim checklist?", icon=":material/send:")
+def dialog_konfirmasi_kirim(depot, jenis, info):
+    st.markdown(f"Checklist **{jenis}** ({info}) akan dikirim untuk depot:")
+    st.markdown(f'<div style="font-size:1.6rem;font-weight:700;color:#B71C1C;text-align:center;'
+                f'padding:.6rem;border:2px solid #C62828;border-radius:12px;margin:.4rem 0 1rem">'
+                f'{depot}</div>', unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+    if c1.button("Ya, kirim", type="primary", width="stretch", icon=":material/send:"):
+        st.session_state["kirim_dikonfirmasi"] = True
+        st.rerun()
+    if c2.button("Batal", width="stretch", icon=":material/close:"):
+        st.rerun()
+
+
 def halaman_isi():
     banner("📝 Isi Checklist", "Checklist perawatan mesin Conveyor Filling & Sealing")
     # status pengisian untuk tanggal & depot yang sedang dipilih (untuk tanda ✅ / ⏳)
@@ -673,9 +778,12 @@ def halaman_isi():
         depot_aktif = (api_depots() or [None])[0]
     tgl_aktif = st.session_state.get("h_tgl", date.today())
     status = status_periode(depot_aktif, tgl_aktif, st.session_state.get("h_minggu"))
+    opsi_periode = periode_boleh()
+    if st.session_state.get("pilih_periode") not in opsi_periode:
+        st.session_state.pop("pilih_periode", None)
     periode = st.segmented_control(
-        "Jenis checklist", list(PERIODE), default="harian", key="pilih_periode",
-        format_func=lambda p: PERIODE[p][0] + (" ✅" if status.get(p) else " ⏳")) or "harian"
+        "Jenis checklist", opsi_periode, default=opsi_periode[0], key="pilih_periode",
+        format_func=lambda p: PERIODE[p][0] + (" ✅" if status.get(p) else " ⏳")) or opsi_periode[0]
     st.caption("✅ sudah diisi · ⏳ belum diisi (untuk tanggal yang dipilih)")
     area_status = st.container()   # kartu "sudah diisi" tampil di sini, tepat di bawah pilihan periode
 
@@ -684,12 +792,21 @@ def halaman_isi():
         tipe, teks = st.session_state.pop("pesan")
         (st.success if tipe == "ok" else st.warning)(teks, icon="✅" if tipe == "ok" else "⚠️")
 
+    if is_produksi():
+        simpan_depot_di_hp(user()["depot"])
+        st.markdown(f'<div style="background:#FFF4F4;border:2px solid #C62828;border-radius:14px;'
+                    f'padding:.7rem 1rem;margin:.3rem 0 .8rem;text-align:center">'
+                    f'<div style="font-size:.85rem;color:#7F1D1D">Anda mengisi checklist untuk</div>'
+                    f'<div style="font-size:1.5rem;font-weight:700;color:#B71C1C">📍 {user()["depot"]}</div>'
+                    f'</div>', unsafe_allow_html=True)
+        if not user().get("depot_terkunci"):
+            st.button("Bukan depot ini? Ganti depot", on_click=ganti_depot, icon=":material/swap_horiz:")
     with st.container(border=True):
         c1, c2, c3, c4 = st.columns(4)
         depot = pilih_depot(c1, "isi_depot", boleh_semua=False)
         tgl = c2.date_input("Tanggal pengisian", value=date.today(), key="h_tgl",
                             format="DD/MM/YYYY", max_value=date.today())
-        c3.text_input("PIC / Teknisi", value=user()["nama"], disabled=True)
+        c3.text_input("PIC", value=user()["nama"], disabled=True)
         minggu = None
         if periode == "mingguan":
             minggu = c4.selectbox("Minggu ke-", [1, 2, 3, 4], index=min((tgl.day - 1) // 7, 3), key="h_minggu")
@@ -813,7 +930,9 @@ def halaman_isi():
                 jawaban.append({**it, "status": s, "keterangan": (k or "").strip(), "foto": semua})
 
     catatan = st.text_area("Catatan / Remarks", key=f"{periode}_catatan_{nonce}")
-    if not st.button("Simpan Checklist", type="primary", width="stretch", icon=":material/send:"):
+    tekan = st.button("Simpan Checklist", type="primary", width="stretch", icon=":material/send:")
+    dikonfirmasi = st.session_state.pop("kirim_dikonfirmasi", False)
+    if not (tekan or dikonfirmasi):
         return
 
     err = []
@@ -834,6 +953,9 @@ def halaman_isi():
     if err:
         for e in err:
             st.error(e)
+        return
+    if is_produksi() and not dikonfirmasi:
+        dialog_konfirmasi_kirim(depot, PERIODE[periode][0], info)
         return
 
     with st.spinner("Mengirim checklist & foto ke Google Drive... (bisa 10–60 detik, jangan tutup halaman)"):
@@ -901,6 +1023,9 @@ def halaman_ng():
                     b.caption(f"📍 {n['depot']} · 📅 {str(n['tanggal'])[:10]} · 👷 {n['teknisi']}")
                     warna = "red" if umur > 7 else "orange" if umur > 2 else "gray"
                     c.markdown(f":{warna}-badge[⏱️ {umur} hari belum diperbaiki]")
+                    if not boleh_tandai_selesai():
+                        c.caption("Ditandai selesai oleh teknisi depot.")
+                        continue
                     with c.popover("Tandai selesai", type="primary", width="stretch", icon=":material/task_alt:"):
                         cat = st.text_area("Catatan perbaikan *", key=f"cp_{n['id']}",
                                            placeholder="Apa yang sudah diperbaiki / diganti?")
@@ -1078,24 +1203,44 @@ def main():
         halaman_login()
         return
 
+    if is_produksi():
+        depot_url = st.query_params.get("depot", "")
+        if not user().get("depot") and depot_url in api_depots():
+            user()["depot"] = depot_url
+        if user().get("depot"):
+            st.session_state["depot_produksi"] = user()["depot"]
+        if not user().get("depot"):
+            halaman_pilih_depot()
+            return
+        if depot_url != user()["depot"]:
+            st.query_params["depot"] = user()["depot"]
+
     hal_ng = st.Page(halaman_ng, title="Temuan NG", icon=":material/build:", url_path="temuan-ng")
     st.session_state["_halaman_ng"] = hal_ng
     admin = is_admin()
-    nav = st.navigation([
-        st.Page(halaman_dashboard, title="Dashboard", icon=":material/dashboard:", default=admin,
-                **({} if admin else {"url_path": "dashboard"})),
-        st.Page(halaman_isi, title="Isi Checklist", icon=":material/fact_check:", default=not admin,
-                **({"url_path": "isi"} if admin else {})),
-        hal_ng,
-        st.Page(halaman_rekap, title="Rekap & Export", icon=":material/bar_chart:", url_path="rekap"),
-        st.Page(halaman_riwayat, title="Riwayat", icon=":material/history:", url_path="riwayat"),
-    ])
+    hal_isi = st.Page(halaman_isi, title="Isi Checklist", icon=":material/fact_check:", default=not admin,
+                      **({"url_path": "isi"} if admin else {}))
+    if is_produksi():
+        halaman = [hal_isi, hal_ng]
+    else:
+        halaman = [
+            st.Page(halaman_dashboard, title="Dashboard", icon=":material/dashboard:", default=admin,
+                    **({} if admin else {"url_path": "dashboard"})),
+            hal_isi, hal_ng,
+            st.Page(halaman_rekap, title="Rekap & Export", icon=":material/bar_chart:", url_path="rekap"),
+            st.Page(halaman_riwayat, title="Riwayat", icon=":material/history:", url_path="riwayat"),
+        ]
+    nav = st.navigation(halaman)
     with st.sidebar:
         st.markdown("### 🛠️ Checklist Perawatan")
         st.caption("Mesin Conveyor Filling & Sealing")
         u = user()
-        st.markdown(f"👤 **{u['nama']}**  \n{'Admin · semua depot' if is_admin() else u['depot']}")
+        peran = {"admin": "Admin · semua depot", "teknisi": "Teknisi", "produksi": "Produksi leader"}
+        st.markdown(f"👤 **{u['nama']}**  \n{peran.get(u.get('role'), '')}"
+                    + ("" if is_admin() else f"  \n📍 {u['depot']}"))
         st.caption(u.get("email", ""))
+        if is_produksi() and not u.get("depot_terkunci"):
+            st.button("Ganti depot", width="stretch", on_click=ganti_depot, icon=":material/swap_horiz:")
         b1, b2 = st.columns(2)
         if b1.button("Muat ulang", width="stretch", help="Ambil data terbaru dari Google Sheet",
                      icon=":material/refresh:"):
