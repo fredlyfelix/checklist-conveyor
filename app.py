@@ -46,6 +46,11 @@ FOTO_MAKS_PX = 1024      # foto diperkecil (sisi terpanjang) agar hemat kapasita
 FOTO_KUALITAS = 70       # kualitas JPEG (1-100)
 HAPUS_FOTO_OK_HARI = 30  # hanya info di layar; pengaturan sebenarnya ada di Code.gs
 
+# Pilihan posisi untuk pengguna email kantor yang tidak terdaftar di sheet Users.
+# Hanya POSISI_PL yang boleh mengisi checklist harian.
+POSISI_PL = "Production Leader"
+POSISI_OPSI = [POSISI_PL, "Supervisor / Manager", "Barista / Crew", "Lainnya"]
+
 NAMA_BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
               "Agustus", "September", "Oktober", "November", "Desember"]
 PERIODE = {
@@ -396,7 +401,7 @@ def dialog_konfirmasi_depot(pilih, terakhir):
     if terakhir and terakhir != pilih:
         st.warning(f"Biasanya Anda mengisi di **{terakhir}**.  \nYakin hari ini di **{pilih}**?",
                    icon=":material/warning:")
-    st.markdown(f"Anda bertugas di depot ini hari ini?")
+    st.markdown(f"Posisi: **{POSISI_PL}**  \nAnda bertugas di depot ini hari ini?")
     st.markdown(f'<div style="font-size:1.6rem;font-weight:700;color:#B71C1C;text-align:center;'
                 f'padding:.6rem;border:2px solid #C62828;border-radius:12px;margin:.4rem 0 1rem">'
                 f'{pilih}</div>', unsafe_allow_html=True)
@@ -404,7 +409,9 @@ def dialog_konfirmasi_depot(pilih, terakhir):
     if c1.button("Ya, benar", type="primary", width="stretch", icon=":material/check:"):
         st.session_state["depot_produksi"] = pilih
         st.session_state["user"]["depot"] = pilih
+        st.session_state["posisi"] = POSISI_PL
         st.query_params["depot"] = pilih   # tetap ingat walau halaman di-refresh
+        st.query_params["posisi"] = "pl"
         st.rerun()
     if c2.button("Pilih ulang", width="stretch", icon=":material/undo:"):
         st.rerun()
@@ -423,8 +430,16 @@ def halaman_pilih_depot():
         pilih = st.selectbox("Depot", depots, index=idx, placeholder="Ketik atau pilih nama depot")
         if terakhir in depots:
             st.caption(f"Terakhir dipakai di HP ini: **{terakhir}**")
+        posisi = st.radio("Posisi Anda", POSISI_OPSI, key="pilih_posisi",
+                          index=0 if st.session_state.get("posisi") == POSISI_PL else None)
+        bukan_pl = posisi is not None and posisi != POSISI_PL
+        if bukan_pl:
+            st.error(f"Checklist harian hanya diisi oleh **{POSISI_PL}**. Jika Anda teknisi, minta admin "
+                     "mendaftarkan email Anda di daftar pengguna.", icon=":material/block:")
+            st.button("Keluar", on_click=keluar, width="stretch", icon=":material/logout:")
+            return
         if st.button("Lanjut", type="primary", width="stretch", icon=":material/arrow_forward:",
-                     disabled=pilih is None):
+                     disabled=pilih is None or posisi is None):
             dialog_konfirmasi_depot(pilih, terakhir if terakhir in depots else "")
         st.caption("Depot bisa diganti lewat tombol *Ganti depot* di menu samping.")
 
@@ -1209,11 +1224,15 @@ def main():
             user()["depot"] = depot_url
         if user().get("depot"):
             st.session_state["depot_produksi"] = user()["depot"]
-        if not user().get("depot"):
+        if st.query_params.get("posisi") == "pl":
+            st.session_state["posisi"] = POSISI_PL
+        if not user().get("depot") or st.session_state.get("posisi") != POSISI_PL:
             halaman_pilih_depot()
             return
         if depot_url != user()["depot"]:
             st.query_params["depot"] = user()["depot"]
+        if st.query_params.get("posisi") != "pl":
+            st.query_params["posisi"] = "pl"
 
     hal_ng = st.Page(halaman_ng, title="Temuan NG", icon=":material/build:", url_path="temuan-ng")
     st.session_state["_halaman_ng"] = hal_ng
